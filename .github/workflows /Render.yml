@@ -1,0 +1,82 @@
+
+name: Render Don't Feed The Fog
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Extract project ZIP
+        run: |
+          unzip -q fog_video_complete.zip -d .
+          cd fog-video
+          test -f package.json
+          test -f projects/fog/audio/fog.wav
+
+      - name: Install dependencies
+        working-directory: fog-video
+        run: |
+          npm install
+          python -m pip install -r requirements.txt
+
+      - name: Align voice-over
+        working-directory: fog-video
+        run: |
+          python scripts/align.py \
+            projects/fog/audio/fog.wav \
+            projects/fog/script.txt \
+            projects/fog/words.json
+
+      - name: Prepare story
+        working-directory: fog-video
+        run: |
+          python projects/fog/make_story.py
+          python -c "import json; p='projects/fog/story.json'; d=json.load(open(p)); d['width']=720; d['height']=1280; json.dump(d,open(p,'w'),indent=2)"
+          npx tsx scripts/build-video.ts projects/fog
+
+      - name: Prepare audio
+        working-directory: fog-video
+        run: |
+          mkdir -p public/audio
+          python scripts/mix_audio.py \
+            projects/fog/audio/fog.wav \
+            projects/fog/words.json \
+            public/audio/fog-mix.wav \
+            --sounds projects/fog/sounds.json \
+            --sfx-dir sfx
+
+          python -c "import json; p='projects/fog/final.json'; d=json.load(open(p)); d['audio']='audio/fog-mix.wav'; json.dump(d,open(p,'w'),indent=2)"
+
+      - name: Render MP4
+        working-directory: fog-video
+        run: |
+          mkdir -p output
+          npx remotion render src/index.ts Final \
+            output/dont-feed-the-fog.mp4 \
+            --props=projects/fog/final.json \
+            --codec=h264
+
+      - name: Upload final video
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dont-Feed-The-Fog-MP4
+          path: fog-video/output/dont-feed-the-fog.mp4
+          if-no-files-found: error
+          retention-days: 7
